@@ -13,6 +13,6 @@
 ## Public Outputs
 
 - Copy `statement/problem.md` byte-for-byte to `<slug>-problem.md`.
-- The root of `<slug>-tests.zip` contains only .in/.out files.
+- The root of `<slug>-tests.zip` contains only matching .in/.out pairs.
 - Exclude solution, judging, manifest, and README.
 - Produce two outputs per problem, named by slug.
