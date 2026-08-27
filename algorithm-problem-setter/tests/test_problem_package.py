@@ -2,12 +2,53 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from problem_package import PackageError, load_manifest
+from problem_package import PackageError, build_outputs, load_manifest, verify_problem
+
+
+def write_sum_fixture(root: Path, wrong_output: bool = False) -> None:
+    for directory in ("statement", "solutions", "judging", "tests"):
+        (root / directory).mkdir()
+    (root / "manifest.json").write_text(json.dumps({
+        "slug": "sum",
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 128,
+        "reference_solution": "solutions/solution.cpp",
+        "validator": "judging/validator.cpp",
+        "generator": "judging/generator.cpp",
+        "checker": "tokens",
+        "tests_dir": "tests",
+    }), encoding="utf-8")
+    (root / "statement" / "problem.md").write_bytes(b"# Sum\n")
+    (root / "README.txt").write_text("verified fixture\n", encoding="utf-8")
+    (root / "solutions" / "solution.cpp").write_text(
+        "#include <iostream>\n"
+        "int main() { long long a, b; std::cin >> a >> b; std::cout << a + b << '\\n'; }\n",
+        encoding="utf-8",
+    )
+    (root / "judging" / "validator.cpp").write_text(
+        "#include <iostream>\n"
+        "#include <string>\n"
+        "int main() { long long a, b; std::string extra; "
+        "return (std::cin >> a >> b) && !(std::cin >> extra) ? 0 : 1; }\n",
+        encoding="utf-8",
+    )
+    (root / "judging" / "generator.cpp").write_text(
+        "#include <iostream>\n"
+        "int main() { std::cout << \"1 2\\n\"; }\n",
+        encoding="utf-8",
+    )
+    (root / "judging" / "generator-script.txt").write_text("deterministic\n", encoding="utf-8")
+    for index in range(1, 21):
+        stem = f"{index:02d}"
+        (root / "tests" / f"{stem}.in").write_text(f"{index} {index + 1}\n", encoding="utf-8")
+        output = "0\n" if wrong_output and index == 1 else f"{2 * index + 1}\n"
+        (root / "tests" / f"{stem}.out").write_text(output, encoding="utf-8")
 
 
 class ManifestTests(unittest.TestCase):
@@ -64,6 +105,46 @@ class ManifestTests(unittest.TestCase):
 
             with self.assertRaisesRegex(PackageError, "slug"):
                 load_manifest(root)
+
+
+class VerificationTests(unittest.TestCase):
+    def test_verifies_all_twenty_test_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root)
+
+            report = verify_problem(root)
+
+            self.assertTrue(report.ok)
+            self.assertEqual(report.test_count, 20)
+
+    def test_rejects_incorrect_expected_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root, wrong_output=True)
+
+            with self.assertRaisesRegex(PackageError, "01.out"):
+                verify_problem(root)
+
+    def test_builds_statement_and_tests_zip_without_extra_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "problem"
+            output_dir = Path(tmp) / "output"
+            root.mkdir()
+            write_sum_fixture(root)
+
+            result = build_outputs(root, output_dir)
+
+            self.assertTrue(result.report.ok)
+            self.assertEqual(
+                result.statement_path.read_bytes(),
+                (root / "statement" / "problem.md").read_bytes(),
+            )
+            with zipfile.ZipFile(result.tests_zip_path) as archive:
+                self.assertEqual(
+                    set(archive.namelist()),
+                    {f"{index:02d}.{extension}" for index in range(1, 21) for extension in ("in", "out")},
+                )
 
 
 if __name__ == "__main__":

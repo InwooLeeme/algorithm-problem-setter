@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from runner import run_process
 
 
 class PackageError(RuntimeError):
@@ -20,6 +25,20 @@ class Manifest:
     generator: Path
     checker: str
     tests_dir: Path
+
+
+@dataclass(frozen=True)
+class VerificationReport:
+    ok: bool
+    test_count: int
+    regenerated_outputs: int
+
+
+@dataclass(frozen=True)
+class BuildResult:
+    report: VerificationReport
+    statement_path: Path
+    tests_zip_path: Path
 
 
 def _relative_path(value: object, field: str) -> Path:
@@ -64,3 +83,137 @@ def load_manifest(root: Path) -> Manifest:
         checker=raw["checker"],
         tests_dir=_relative_path(raw["tests_dir"], "tests_dir"),
     )
+
+
+def _compile(source: Path, output: Path) -> None:
+    completed = subprocess.run(
+        ["g++", "-std=c++17", "-O2", "-pipe", str(source), "-o", str(output)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if completed.returncode != 0:
+        stderr = completed.stderr.decode("utf-8", errors="replace")
+        raise PackageError(f"failed to compile {source}: {stderr}")
+
+
+def _tokens(data: bytes) -> list[bytes]:
+    return data.split()
+
+
+def _required_file(path: Path, label: str) -> None:
+    if not path.is_file():
+        raise PackageError(f"missing required {label}: {path}")
+
+
+def _test_pairs(tests_dir: Path) -> list[tuple[Path, Path]]:
+    inputs = sorted(tests_dir.glob("*.in"))
+    if len(inputs) < 20:
+        raise PackageError(f"expected at least 20 input files in {tests_dir}")
+    outputs = {path.stem: path for path in tests_dir.glob("*.out")}
+    input_stems = {path.stem for path in inputs}
+    if input_stems != set(outputs):
+        raise PackageError("input and output test stems must match exactly")
+    return [(input_path, outputs[input_path.stem]) for input_path in inputs]
+
+
+def verify_problem(root: Path) -> VerificationReport:
+    root = root.resolve()
+    manifest = load_manifest(root)
+    statement = root / "statement" / "problem.md"
+    readme = root / "README.txt"
+    solution = root / manifest.reference_solution
+    validator = root / manifest.validator
+    generator = root / manifest.generator
+    generator_script = root / "judging" / "generator-script.txt"
+    for path, label in (
+        (statement, "statement"),
+        (readme, "README"),
+        (solution, "reference solution"),
+        (validator, "validator"),
+        (generator, "generator"),
+        (generator_script, "generator script"),
+    ):
+        _required_file(path, label)
+
+    tests_dir = root / manifest.tests_dir
+    if not tests_dir.is_dir():
+        raise PackageError(f"missing tests directory: {tests_dir}")
+    pairs = _test_pairs(tests_dir)
+    timeout_sec = manifest.time_limit_ms / 1000
+
+    with tempfile.TemporaryDirectory() as tmp:
+        build_dir = Path(tmp)
+        solution_binary = build_dir / "solution"
+        validator_binary = build_dir / "validator"
+        generator_binary = build_dir / "generator"
+        _compile(solution, solution_binary)
+        _compile(validator, validator_binary)
+        _compile(generator, generator_binary)
+
+        for input_path, output_path in pairs:
+            input_data = input_path.read_bytes()
+            validation = run_process(
+                [str(validator_binary)], input_data, timeout_sec, root, manifest.memory_limit_mb
+            )
+            if validation.timed_out or validation.returncode != 0:
+                raise PackageError(f"validator rejected {input_path.name}")
+
+            result = run_process(
+                [str(solution_binary)], input_data, timeout_sec, root, manifest.memory_limit_mb
+            )
+            if result.timed_out or result.returncode != 0:
+                raise PackageError(f"reference solution failed for {input_path.name}")
+            if _tokens(result.stdout) != _tokens(output_path.read_bytes()):
+                raise PackageError(f"reference output differs from {output_path.name}")
+            output_path.write_bytes(result.stdout)
+
+    return VerificationReport(True, len(pairs), len(pairs))
+
+
+def build_outputs(root: Path, output_dir: Path) -> BuildResult:
+    root = root.resolve()
+    manifest = load_manifest(root)
+    report = verify_problem(root)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    statement_path = output_dir / f"{manifest.slug}-problem.md"
+    tests_zip_path = output_dir / f"{manifest.slug}-tests.zip"
+    statement_path.write_bytes((root / "statement" / "problem.md").read_bytes())
+    with zipfile.ZipFile(tests_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for input_path, output_path in _test_pairs(root / manifest.tests_dir):
+            archive.write(input_path, input_path.name)
+            archive.write(output_path, output_path.name)
+    return BuildResult(report, statement_path, tests_zip_path)
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("problem_root", type=Path)
+    parser.add_argument("--output-dir", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.output_dir is None:
+            report = verify_problem(args.problem_root)
+            statement = tests_zip = None
+        else:
+            result = build_outputs(args.problem_root, args.output_dir)
+            report = result.report
+            statement = str(result.statement_path)
+            tests_zip = str(result.tests_zip_path)
+        print(json.dumps({
+            "ok": report.ok,
+            "test_count": report.test_count,
+            "regenerated_outputs": report.regenerated_outputs,
+            "statement": statement,
+            "tests_zip": tests_zip,
+        }))
+        return 0
+    except PackageError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
