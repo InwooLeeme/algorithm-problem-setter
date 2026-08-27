@@ -3,9 +3,32 @@ from pathlib import Path
 
 
 REFERENCES = Path(__file__).resolve().parents[1] / "references"
+SKILL = Path(__file__).resolve().parents[1] / "SKILL.md"
 
 
 class SkillContractTests(unittest.TestCase):
+    def test_skill_frontmatter_declares_name_and_description(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---\nname: algorithm-problem-setter\n"))
+        self.assertIn("description:", text)
+
+    def test_skill_names_all_approval_gates(self):
+        text = SKILL.read_text(encoding="utf-8")
+        for gate in ("Problem design", "Statement", "Solutions", "Judging plan", "Package"):
+            with self.subTest(gate=gate):
+                self.assertIn(gate, text)
+
+    def test_skill_describes_separate_package_outputs(self):
+        text = SKILL.read_text(encoding="utf-8")
+        for required_text in (
+            "scripts/problem_package.py",
+            "--output-dir",
+            "<slug>-problem.md",
+            "<slug>-tests.zip",
+        ):
+            with self.subTest(required_text=required_text):
+                self.assertIn(required_text, text)
+
     def test_required_reference_documents_exist(self):
         for name in (
             "statement-rules.md",
