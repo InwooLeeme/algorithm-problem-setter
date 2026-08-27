@@ -11,6 +11,15 @@ from runner import run_process
 
 
 class RunnerTests(unittest.TestCase):
+    def test_darwin_skips_memory_preexec_hook(self):
+        completed = runner.subprocess.CompletedProcess([], 0, b"", b"")
+        with patch.object(runner.sys, "platform", "darwin"), patch.object(
+            runner.subprocess, "run", return_value=completed
+        ) as run:
+            runner.run_process([], b"", 1.0, Path.cwd(), 256)
+
+        self.assertIsNone(run.call_args.kwargs["preexec_fn"])
+
     def test_memory_limit_failure_propagates(self):
         with patch.object(runner.resource, "setrlimit", side_effect=ValueError("limit failed")):
             with self.assertRaises(ValueError):

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 if os.name == "posix":
@@ -43,7 +44,9 @@ def run_process(
     }
 
     kwargs["preexec_fn"] = (
-        _limit_memory(memory_limit_mb) if os.name == "posix" else None
+        _limit_memory(memory_limit_mb)
+        if os.name == "posix" and sys.platform != "darwin"
+        else None
     )
 
     try:
