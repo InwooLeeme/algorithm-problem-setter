@@ -12,11 +12,23 @@ class SkillContractTests(unittest.TestCase):
         self.assertTrue(text.startswith("---\nname: algorithm-problem-setter\n"))
         self.assertIn("description:", text)
 
-    def test_skill_names_all_approval_gates(self):
+    def test_skill_requires_one_confirmation_then_runs_uninterrupted(self):
         text = SKILL.read_text(encoding="utf-8")
-        for gate in ("Problem design", "Statement", "Solutions", "Judging plan", "Package"):
-            with self.subTest(gate=gate):
-                self.assertIn(gate, text)
+        self.assertIn("## Single confirmation", text)
+        self.assertIn("Ask for confirmation exactly once", text)
+        self.assertIn(
+            "complete every remaining stage without another content approval",
+            text,
+        )
+        self.assertNotIn("## Gate", text)
+        self.assertNotIn("Wait for explicit approval", text)
+
+    def test_skill_generates_judging_artifacts_without_presenting_a_plan(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("## Judging artifacts", text)
+        self.assertIn("Build the judging artifacts directly", text)
+        self.assertIn("Do not present a separate judging plan", text)
+        self.assertNotIn("## Judging plan", text)
 
     def test_skill_describes_separate_package_outputs(self):
         text = SKILL.read_text(encoding="utf-8")
