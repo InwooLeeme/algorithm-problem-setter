@@ -8,8 +8,9 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
-from runner import run_process
+from runner import MEMORY_LIMIT_ENFORCED, run_process
 
 
 class PackageError(RuntimeError):
@@ -17,7 +18,7 @@ class PackageError(RuntimeError):
 
 
 class _ArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> NoReturn:
         raise PackageError(message)
 
 
@@ -38,6 +39,7 @@ class VerificationReport:
     ok: bool
     test_count: int
     regenerated_outputs: int
+    memory_limit_enforced: bool
 
 
 @dataclass(frozen=True)
@@ -107,12 +109,18 @@ def _tokens(data: bytes) -> list[bytes]:
     return data.split()
 
 
-def _required_file(path: Path, label: str) -> None:
+def _ensure_within_root(path: Path, root: Path, label: str) -> None:
+    if not path.resolve().is_relative_to(root):
+        raise PackageError(f"{label} escapes problem root: {path}")
+
+
+def _required_file(path: Path, label: str, root: Path) -> None:
+    _ensure_within_root(path, root, label)
     if not path.is_file():
         raise PackageError(f"missing required {label}: {path}")
 
 
-def _test_pairs(tests_dir: Path) -> list[tuple[Path, Path]]:
+def _test_pairs(tests_dir: Path, root: Path) -> list[tuple[Path, Path]]:
     inputs = sorted(tests_dir.glob("*.in"))
     if len(inputs) < 20:
         raise PackageError(f"expected at least 20 input files in {tests_dir}")
@@ -120,12 +128,17 @@ def _test_pairs(tests_dir: Path) -> list[tuple[Path, Path]]:
     input_stems = {path.stem for path in inputs}
     if input_stems != set(outputs):
         raise PackageError("input and output test stems must match exactly")
-    return [(input_path, outputs[input_path.stem]) for input_path in inputs]
+    pairs = [(input_path, outputs[input_path.stem]) for input_path in inputs]
+    for input_path, output_path in pairs:
+        _ensure_within_root(input_path, root, "test input")
+        _ensure_within_root(output_path, root, "test output")
+    return pairs
 
 
-def verify_problem(root: Path) -> VerificationReport:
+def verify_problem(root: Path, manifest: Manifest | None = None) -> VerificationReport:
     root = root.resolve()
-    manifest = load_manifest(root)
+    if manifest is None:
+        manifest = load_manifest(root)
     statement = root / "statement" / "problem.md"
     readme = root / "README.txt"
     solution = root / manifest.reference_solution
@@ -140,12 +153,13 @@ def verify_problem(root: Path) -> VerificationReport:
         (generator, "generator"),
         (generator_script, "generator script"),
     ):
-        _required_file(path, label)
+        _required_file(path, label, root)
 
     tests_dir = root / manifest.tests_dir
+    _ensure_within_root(tests_dir, root, "tests_dir")
     if not tests_dir.is_dir():
         raise PackageError(f"missing tests directory: {tests_dir}")
-    pairs = _test_pairs(tests_dir)
+    pairs = _test_pairs(tests_dir, root)
     timeout_sec = manifest.time_limit_ms / 1000
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -162,31 +176,35 @@ def verify_problem(root: Path) -> VerificationReport:
             validation = run_process(
                 [str(validator_binary)], input_data, timeout_sec, root, manifest.memory_limit_mb
             )
-            if validation.timed_out or validation.returncode != 0:
+            if validation.timed_out:
+                raise PackageError(f"validator timed out on {input_path.name}")
+            if validation.returncode != 0:
                 raise PackageError(f"validator rejected {input_path.name}")
 
             result = run_process(
                 [str(solution_binary)], input_data, timeout_sec, root, manifest.memory_limit_mb
             )
-            if result.timed_out or result.returncode != 0:
+            if result.timed_out:
+                raise PackageError(f"reference solution timed out on {input_path.name}")
+            if result.returncode != 0:
                 raise PackageError(f"reference solution failed for {input_path.name}")
             if _tokens(result.stdout) != _tokens(output_path.read_bytes()):
                 raise PackageError(f"reference output differs from {output_path.name}")
             output_path.write_bytes(result.stdout)
 
-    return VerificationReport(True, len(pairs), len(pairs))
+    return VerificationReport(True, len(pairs), len(pairs), MEMORY_LIMIT_ENFORCED)
 
 
 def build_outputs(root: Path, output_dir: Path) -> BuildResult:
     root = root.resolve()
     manifest = load_manifest(root)
-    report = verify_problem(root)
+    report = verify_problem(root, manifest=manifest)
     output_dir.mkdir(parents=True, exist_ok=True)
     statement_path = output_dir / f"{manifest.slug}-problem.md"
     tests_zip_path = output_dir / f"{manifest.slug}-tests.zip"
     statement_path.write_bytes((root / "statement" / "problem.md").read_bytes())
     with zipfile.ZipFile(tests_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for input_path, output_path in _test_pairs(root / manifest.tests_dir):
+        for input_path, output_path in _test_pairs(root / manifest.tests_dir, root):
             archive.write(input_path, input_path.name)
             archive.write(output_path, output_path.name)
     return BuildResult(report, statement_path, tests_zip_path)
@@ -210,6 +228,7 @@ def main() -> int:
             "ok": report.ok,
             "test_count": report.test_count,
             "regenerated_outputs": report.regenerated_outputs,
+            "memory_limit_enforced": report.memory_limit_enforced,
             "statement": statement,
             "tests_zip": tests_zip,
         }, ensure_ascii=False))

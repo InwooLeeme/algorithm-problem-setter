@@ -137,6 +137,7 @@ class VerificationTests(unittest.TestCase):
             output_dir = Path(tmp) / "output"
             root.mkdir()
             write_sum_fixture(root)
+            (root / "tests" / "extra-notes.txt").write_text("not a test pair\n", encoding="utf-8")
 
             result = build_outputs(root, output_dir)
 
@@ -148,10 +149,82 @@ class VerificationTests(unittest.TestCase):
                 (root / "statement" / "problem.md").read_bytes(),
             )
             with zipfile.ZipFile(result.tests_zip_path) as archive:
+                names = archive.namelist()
+                self.assertEqual(len(names), 40)
                 self.assertEqual(
-                    set(archive.namelist()),
+                    set(names),
                     {f"{index:02d}.{extension}" for index in range(1, 21) for extension in ("in", "out")},
                 )
+                self.assertNotIn("extra-notes.txt", names)
+
+    def test_rejects_compile_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root)
+            (root / "solutions" / "solution.cpp").write_text(
+                "int main( { this is not valid c++\n", encoding="utf-8"
+            )
+
+            with self.assertRaisesRegex(PackageError, "compile"):
+                verify_problem(root)
+
+    def test_rejects_validator_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root)
+            (root / "judging" / "validator.cpp").write_text(
+                "int main() { return 1; }\n", encoding="utf-8"
+            )
+
+            with self.assertRaisesRegex(PackageError, "validator"):
+                verify_problem(root)
+
+    def test_rejects_reference_solution_runtime_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root)
+            (root / "solutions" / "solution.cpp").write_text(
+                "int main() { return 1; }\n", encoding="utf-8"
+            )
+
+            with self.assertRaisesRegex(PackageError, "failed"):
+                verify_problem(root)
+
+    def test_rejects_reference_solution_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root)
+            manifest_path = root / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["time_limit_ms"] = 300
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            (root / "solutions" / "solution.cpp").write_text(
+                "#include <unistd.h>\n"
+                "int main() { usleep(600000); return 0; }\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(PackageError, "timed out"):
+                verify_problem(root)
+
+    def test_rejects_missing_required_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root)
+            (root / "README.txt").unlink()
+
+            with self.assertRaisesRegex(PackageError, "missing required"):
+                verify_problem(root)
+
+    def test_rejects_fewer_than_twenty_test_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_sum_fixture(root)
+            (root / "tests" / "20.in").unlink()
+            (root / "tests" / "20.out").unlink()
+
+            with self.assertRaisesRegex(PackageError, "at least 20"):
+                verify_problem(root)
 
 
 class CliTests(unittest.TestCase):

@@ -23,23 +23,23 @@ Fully read `references/code-rules.md`. Provide a C++17 reference solution; inclu
 
 ## Gate 4: Judging plan
 
-Fully read `references/judging-rules.md`. Plan at least 20 applicable deterministic cases across minimum, maximum, boundary, random, adversarial, wrong-solution, overflow, exceptional, and performance groups. After approval, create deterministic generator commands, a validator, generator, tests, manifest, and README. Generate every `.out` with the compiled reference solution. Wait for plan approval before packaging.
+Fully read `references/judging-rules.md` and `references/package-layout.md`. Plan at least 20 applicable deterministic cases across minimum, maximum, boundary, random, adversarial, wrong-solution, overflow, exceptional, and performance groups. After approval, create deterministic generator commands, a validator, generator, tests, manifest, and README. Generate every `.out` with the compiled reference solution. Wait for plan approval before packaging.
 
 ## Gate 5: Package
 
-Fully read `references/package-layout.md`. First run:
+Fully read `references/package-layout.md`. Resolve `scripts/problem_package.py` relative to this skill's own base directory (the path reported when this skill was loaded), never relative to the current working directory. First run:
 
 ```sh
-python3 scripts/problem_package.py <problem-root>
+python3 <skill-base-directory>/scripts/problem_package.py <problem-root>
 ```
 
-Correct every failure at the earliest affected gate; do not bypass verification. Only after it succeeds, run:
+This rewrites `.out` files in place with the reference solution's output — expected, not a bug. Correct every failure at the earliest affected gate; do not bypass verification. Only after it succeeds, run:
 
 ```sh
-python3 scripts/problem_package.py <problem-root> --output-dir <output-dir>
+python3 <skill-base-directory>/scripts/problem_package.py <problem-root> --output-dir <output-dir>
 ```
 
-Return `<slug>-problem.md` and `<slug>-tests.zip` separately. The ZIP contains only matching `.in/.out` pairs. Summarize test count, languages, limits, coverage, and verification result.
+Return `<slug>-problem.md` and `<slug>-tests.zip` separately. The ZIP contains only matching `.in/.out` pairs. Summarize test count, languages, limits, whether the memory limit was actually enforced on this platform, coverage, and verification result.
 
 ## Revision Rules
 

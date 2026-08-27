@@ -9,6 +9,8 @@ from pathlib import Path
 if os.name == "posix":
     import resource
 
+MEMORY_LIMIT_ENFORCED = os.name == "posix" and sys.platform != "darwin"
+
 
 @dataclass(frozen=True)
 class ProcessResult:
@@ -44,9 +46,7 @@ def run_process(
     }
 
     kwargs["preexec_fn"] = (
-        _limit_memory(memory_limit_mb)
-        if os.name == "posix" and sys.platform != "darwin"
-        else None
+        _limit_memory(memory_limit_mb) if MEMORY_LIMIT_ENFORCED else None
     )
 
     try:
