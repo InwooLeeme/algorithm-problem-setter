@@ -179,6 +179,38 @@ class CliTests(unittest.TestCase):
                 self.assertFalse(payload["ok"])
                 self.assertIn(str(error), payload["error"])
 
+    def test_cli_builds_separate_fixture_outputs(self):
+        root = Path(__file__).resolve().parent / "fixtures/sum-problem"
+        with tempfile.TemporaryDirectory() as tmp:
+            output_dir = Path(tmp) / "output"
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT_DIR / "problem_package.py"),
+                    str(root),
+                    "--output-dir",
+                    str(output_dir),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            payload = json.loads(completed.stdout)
+            self.assertTrue(payload["ok"])
+            statement = Path(payload["statement"])
+            tests_zip = Path(payload["tests_zip"])
+            self.assertEqual(statement.name, "sum-problem.md")
+            self.assertEqual(tests_zip.name, "sum-tests.zip")
+            self.assertEqual(
+                statement.read_bytes(),
+                (root / "statement/problem.md").read_bytes(),
+            )
+            with zipfile.ZipFile(tests_zip) as archive:
+                self.assertEqual(len(archive.namelist()), 40)
+                self.assertTrue(all(name.endswith((".in", ".out")) for name in archive.namelist()))
+
 
 if __name__ == "__main__":
     unittest.main()

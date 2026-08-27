@@ -1,0 +1,10 @@
+{
+  "slug": "sum",
+  "time_limit_ms": 2000,
+  "memory_limit_mb": 128,
+  "reference_solution": "solutions/solution.cpp",
+  "validator": "judging/validator.cpp",
+  "generator": "judging/generator.cpp",
+  "checker": "tokens",
+  "tests_dir": "tests"
+}
