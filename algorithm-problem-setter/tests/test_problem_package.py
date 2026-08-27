@@ -1,14 +1,19 @@
+import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from problem_package import PackageError, build_outputs, load_manifest, verify_problem
+import problem_package
+from problem_package import PackageError, build_outputs, load_manifest, main, verify_problem
 
 
 def write_sum_fixture(root: Path, wrong_output: bool = False) -> None:
@@ -136,6 +141,8 @@ class VerificationTests(unittest.TestCase):
             result = build_outputs(root, output_dir)
 
             self.assertTrue(result.report.ok)
+            self.assertEqual(result.statement_path.name, "sum-problem.md")
+            self.assertEqual(result.tests_zip_path.name, "sum-tests.zip")
             self.assertEqual(
                 result.statement_path.read_bytes(),
                 (root / "statement" / "problem.md").read_bytes(),
@@ -145,6 +152,32 @@ class VerificationTests(unittest.TestCase):
                     set(archive.namelist()),
                     {f"{index:02d}.{extension}" for index in range(1, 21) for extension in ("in", "out")},
                 )
+
+
+class CliTests(unittest.TestCase):
+    def test_argument_errors_are_stdout_json_with_exit_code_one(self):
+        stdout = io.StringIO()
+        with patch.object(sys, "argv", ["problem_package"]), redirect_stdout(stdout):
+            exit_code = main()
+
+        self.assertEqual(exit_code, 1)
+        payload = json.loads(stdout.getvalue())
+        self.assertFalse(payload["ok"])
+        self.assertIn("problem_root", payload["error"])
+
+    def test_known_operating_errors_are_stdout_json_with_exit_code_one(self):
+        for error in (OSError("disk full"), subprocess.SubprocessError("process failed")):
+            with self.subTest(error=type(error).__name__):
+                stdout = io.StringIO()
+                with patch.object(sys, "argv", ["problem_package", "fixture"]), patch.object(
+                    problem_package, "verify_problem", side_effect=error
+                ), redirect_stdout(stdout):
+                    exit_code = main()
+
+                self.assertEqual(exit_code, 1)
+                payload = json.loads(stdout.getvalue())
+                self.assertFalse(payload["ok"])
+                self.assertIn(str(error), payload["error"])
 
 
 if __name__ == "__main__":

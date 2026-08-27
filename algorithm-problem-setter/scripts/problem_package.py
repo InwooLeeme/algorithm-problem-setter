@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -13,6 +14,11 @@ from runner import run_process
 
 class PackageError(RuntimeError):
     pass
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise PackageError(message)
 
 
 @dataclass(frozen=True)
@@ -187,13 +193,11 @@ def build_outputs(root: Path, output_dir: Path) -> BuildResult:
 
 
 def main() -> int:
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("problem_root", type=Path)
-    parser.add_argument("--output-dir", type=Path)
-    args = parser.parse_args()
     try:
+        parser = _ArgumentParser()
+        parser.add_argument("problem_root", type=Path)
+        parser.add_argument("--output-dir", type=Path)
+        args = parser.parse_args()
         if args.output_dir is None:
             report = verify_problem(args.problem_root)
             statement = tests_zip = None
@@ -208,10 +212,10 @@ def main() -> int:
             "regenerated_outputs": report.regenerated_outputs,
             "statement": statement,
             "tests_zip": tests_zip,
-        }))
+        }, ensure_ascii=False))
         return 0
-    except PackageError as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}))
+    except (PackageError, OSError, subprocess.SubprocessError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 1
 
 
