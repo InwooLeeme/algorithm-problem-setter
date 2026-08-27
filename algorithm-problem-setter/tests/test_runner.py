@@ -1,0 +1,32 @@
+import sys
+import unittest
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from runner import run_process
+
+
+class RunnerTests(unittest.TestCase):
+    def test_captures_stdout(self):
+        result = run_process(
+            [sys.executable, "-c", "print(input()[::-1])"],
+            b"abc\n", 1.0, Path.cwd(), 256
+        )
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"cba\n")
+        self.assertFalse(result.timed_out)
+
+    def test_reports_timeout(self):
+        result = run_process(
+            [sys.executable, "-c", "import time; time.sleep(2)"],
+            b"", 0.05, Path.cwd(), 256
+        )
+
+        self.assertTrue(result.timed_out)
+
+
+if __name__ == "__main__":
+    unittest.main()
