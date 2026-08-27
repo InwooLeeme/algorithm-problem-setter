@@ -5,6 +5,9 @@ import os
 import subprocess
 from pathlib import Path
 
+if os.name == "posix":
+    import resource
+
 
 @dataclass(frozen=True)
 class ProcessResult:
@@ -12,6 +15,15 @@ class ProcessResult:
     stdout: bytes
     stderr: bytes
     timed_out: bool
+
+
+def _limit_memory(memory_limit_mb: int):
+    limit = memory_limit_mb * 1024 * 1024
+
+    def limit_memory() -> None:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    return limit_memory
 
 
 def run_process(
@@ -30,23 +42,9 @@ def run_process(
         "check": False,
     }
 
-    if os.name == "posix":
-        import resource
-
-        memory_limit_bytes = memory_limit_mb * 1024 * 1024
-
-        def limit_memory() -> None:
-            try:
-                resource.setrlimit(
-                    resource.RLIMIT_AS,
-                    (memory_limit_bytes, memory_limit_bytes),
-                )
-            except ValueError:
-                # macOS can reject this in a forked interpreter whose current
-                # address space already exceeds the requested limit.
-                pass
-
-        kwargs["preexec_fn"] = limit_memory
+    kwargs["preexec_fn"] = (
+        _limit_memory(memory_limit_mb) if os.name == "posix" else None
+    )
 
     try:
         completed = subprocess.run(command, **kwargs)
