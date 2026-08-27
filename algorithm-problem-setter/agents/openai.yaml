@@ -1,0 +1,6 @@
+interface:
+  display_name: Algorithm Problem Setter
+  short_description: Create separate verified statement and test outputs
+  default_prompt: Create an algorithm contest problem through staged approval.
+policy:
+  allow_implicit_invocation: true

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,8 +45,8 @@ def load_manifest(root: Path) -> Manifest:
     missing = sorted(required - raw.keys())
     if missing:
         raise PackageError(f"missing manifest keys: {', '.join(missing)}")
-    if not isinstance(raw["slug"], str) or not raw["slug"]:
-        raise PackageError("slug must be a non-empty string")
+    if not isinstance(raw["slug"], str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", raw["slug"]):
+        raise PackageError("slug must contain lowercase letters, digits, and single hyphens")
     if not isinstance(raw["time_limit_ms"], int) or raw["time_limit_ms"] < 1:
         raise PackageError("time_limit_ms must be a positive integer")
     if not isinstance(raw["memory_limit_mb"], int) or raw["memory_limit_mb"] < 1:
